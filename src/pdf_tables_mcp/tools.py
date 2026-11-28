@@ -13,7 +13,7 @@ MAX_BYTES = 25 * 1024 * 1024
 MAX_FILES = 200
 NO_TEXT = ("No selectable text found (probably a scan or photo). This server reads digital text-layer PDFs only; "
            "run OCR first (for example ocrmypdf) and try again.")
-SUMMARY_KEYS = ("doc_type", "invoice_no", "invoice_date", "seller", "buyer", "currency", "subtotal", "vat", "total",
+SUMMARY_KEYS = ("doc_type", "status", "invoice_no", "invoice_date", "seller", "buyer", "currency", "subtotal", "vat", "total",
                 "account_holder", "opening_balance", "closing_balance")
 
 
@@ -59,6 +59,12 @@ def extract_one(sb: Sandbox, p: Path, doc_type: str = "auto", password: str | No
     r.pop("source", None)
     if r.get("error") == "no_text_layer":
         r["message"] = NO_TEXT
+    if not r.get("error"):
+        # ok | NO_ROWS (nothing extracted, do not treat as success) | NEEDS_REVIEW (a check failed)
+        r.setdefault("status", "ok" if r.get("validation_ok") else "NEEDS_REVIEW")
+        if r["status"] == "NO_ROWS":
+            r["note"] = ("No line items or transactions were found. The header fields may still be filled in, "
+                         "but this document was not fully extracted; check it by hand.")
     return {"file": sb.rel(p), **r}
 
 
@@ -77,7 +83,8 @@ def build(sb: Sandbox) -> Server:
         return {"files": [{"file": sb.rel(f), "bytes": f.stat().st_size} for f in files], "count": len(files)}
 
     @srv.tool("extract_pdf", "Extract one invoice or bank statement: header fields, line items or transactions, "
-                             "and arithmetic checks (line sums, subtotal + VAT = total, running balances).",
+                             "and arithmetic checks (line sums, subtotal + VAT = total, running balances). "
+                             "status is ok, NO_ROWS (no line items or transactions found) or NEEDS_REVIEW.",
               {"type": "object", "properties": {"path": {"type": "string"}, "doc_type": doc_type,
                                                  "password": {"type": "string", "description": "for encrypted PDFs"}},
                "required": ["path"], "additionalProperties": False})
@@ -85,11 +92,12 @@ def build(sb: Sandbox) -> Server:
         return extract_one(sb, sb.resolve(path), doc_type, password)
 
     @srv.tool("extract_folder", "Extract every PDF in a folder and return one summary row per document, totals per "
-                                "currency and the documents whose numbers do not add up.",
+                                "currency, the documents whose numbers do not add up (flagged) and the documents "
+                                "where no line items or transactions were found (no_rows).",
               {"type": "object", "properties": {"folder": folder, "recursive": {"type": "boolean", "default": False},
                                                  "doc_type": doc_type}, "additionalProperties": False})
     def extract_folder(folder=None, recursive=False, doc_type="auto"):
-        rows, totals, flagged, failed = [], defaultdict(float), [], []
+        rows, totals, flagged, no_rows, failed = [], defaultdict(float), [], [], []
         for f in sb.pdfs(folder, recursive):
             r = extract_one(sb, f, doc_type)
             if r.get("error"):
@@ -101,10 +109,12 @@ def build(sb: Sandbox) -> Server:
             rows.append(row)
             if r.get("doc_type") == "invoice" and r.get("total") is not None:
                 totals[r.get("currency") or "unknown"] += r["total"]
-            if not r.get("validation_ok"):
+            if r["status"] == "NO_ROWS":
+                no_rows.append({"file": r["file"], "doc_type": r.get("doc_type")})
+            elif not r.get("validation_ok"):
                 flagged.append({"file": r["file"], "issues": row["issues"]})
         return {"documents": rows, "invoice_totals": {k: round(v, 2) for k, v in sorted(totals.items())},
-                "flagged": flagged, "failed": failed, "count": len(rows) + len(failed)}
+                "flagged": flagged, "no_rows": no_rows, "failed": failed, "count": len(rows) + len(failed)}
 
     @srv.tool("invoice_lines", "Return all invoice line items from a folder as one flat table "
                                "(file, invoice_no, seller, currency, description, qty, unit_price, amount).",

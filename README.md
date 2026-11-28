@@ -30,9 +30,10 @@ This server does the reading with a deterministic parser on your machine, checks
 - 🏦 **Bank statements**: account holder, account, period, opening / closing balance, transactions with debit, credit and balance
 - ✅ **Arithmetic checks** on every document; mismatches come back as readable issues, not silent numbers
 - 📁 **Folder tools**: one summary row per PDF, invoice totals per currency, flagged and unreadable files; or all line items as one flat table
+- 🚦 **No silent empties**: every document has a `status` of `ok`, `NO_ROWS` or `NEEDS_REVIEW`; documents where no line items or transactions were found are listed separately in `no_rows`, so an agent never mistakes an empty extraction for a clean one
 - 🔒 **Sandboxed and read-only**: only folders you pass on the command line are reachable (`..` and symlink escapes are refused), 25 MB and 200-file limits, nothing is written
 - 🖥️ **CLI too**: `--scan` for a terminal summary, `--call TOOL` to see the exact JSON a tool returns
-- 🪶 Parser: [invoice-pdf-extractor](https://github.com/purkat0301-sys/invoice-pdf-extractor) (pure Python, `pypdf`); MCP protocol implemented without an SDK
+- 🪶 Parser: [invoice-pdf-extractor](https://github.com/purkat0301-sys/invoice-pdf-extractor) v0.2.0, pinned to a commit (pure Python, `pypdf`); MCP protocol implemented without an SDK
 
 ## Quick start
 
@@ -67,7 +68,7 @@ flowchart LR
 |---|---|---|
 | `list_pdfs` | `folder`, `recursive` | PDF files and sizes |
 | `extract_pdf` | `path`, `doc_type`, `password` | full document with lines or transactions and `validation_issues` |
-| `extract_folder` | `folder`, `recursive`, `doc_type` | summary rows, `invoice_totals` per currency, `flagged`, `failed` |
+| `extract_folder` | `folder`, `recursive`, `doc_type` | summary rows with `status`, `invoice_totals` per currency, `flagged` (checks failed), `no_rows` (nothing extracted), `failed` (unreadable) |
 | `invoice_lines` | `folder`, `recursive` | every invoice line item as one table |
 
 What one document looks like (the PDF on the left, the tool result on the right):
@@ -104,7 +105,7 @@ If you need any table from any document, use pdf-mcp. If you need "read my invoi
 
 ## Limitations
 
-- Layout-based parsing: unusual layouts can miss fields; checks will then usually flag the document.
+- Layout-based parsing, reliable only on layouts similar to the parser's test samples. Unusual layouts can miss fields; the document is then marked `NEEDS_REVIEW` or `NO_ROWS`. Parser benchmark on 11 public real invoices (a development set, not blind): see [invoice-pdf-extractor](https://github.com/purkat0301-sys/invoice-pdf-extractor#benchmark-on-real-invoices).
 - Text-layer PDFs only; no OCR.
 - Installs its parser from GitHub; not on PyPI yet.
 

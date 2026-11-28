@@ -103,3 +103,23 @@ def test_cli(capsys):
     assert main([str(INV), "--call", "extract_pdf", "--args", '{"path": "acme_0917.pdf"}']) == 0
     assert json.loads(capsys.readouterr().out)["total"] == 145.18
     assert main(["/no/such/dir"]) == 2
+
+
+def test_no_rows_is_its_own_class(tmp_path):
+    from fpdf import FPDF
+    pdf = FPDF()
+    pdf.add_page()
+    pdf.set_font("Helvetica", size=12)
+    for line in ["INVOICE", "Invoice No: NR-0001", "Date: 2026-11-01", "Thank you for your business.",
+                 "Total due: 99.00 USD"]:
+        pdf.cell(0, 8, line, new_x="LMARGIN", new_y="NEXT")
+    pdf.output(str(tmp_path / "no_table.pdf"))
+    s = build(Sandbox([tmp_path]))
+    r = call(s, "extract_pdf", path="no_table.pdf")
+    assert r["status"] == "NO_ROWS" and r["validation_ok"] is False and "not fully extracted" in r["note"]
+    assert r["total"] == 99.0
+    folder = call(s, "extract_folder")
+    assert folder["no_rows"] == [{"file": "no_table.pdf", "doc_type": "invoice"}]
+    assert folder["flagged"] == []
+    assert folder["documents"][0]["status"] == "NO_ROWS"
+    assert main([str(tmp_path), "--scan"]) == 1

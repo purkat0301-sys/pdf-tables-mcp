@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.0 - 2026-11-29
+
+### Added
+- `status` on every document (`ok`, `NO_ROWS`, `NEEDS_REVIEW`) and a separate `no_rows` list in `extract_folder`, so an empty extraction is never reported as clean. `--scan` shows `NO ROWS` and exits 1.
+
+### Changed
+- invoice-pdf-extractor dependency pinned to v0.2.0 (commit eef2515): real-layout parsing, multilingual labels, fixed invoice vs bank-statement classification.
+
 ## 0.1.0 - 2026-11-29
 
 ### Added
