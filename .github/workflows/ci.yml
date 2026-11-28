@@ -1,0 +1,28 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python-version: ["3.10", "3.11", "3.12", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      - run: python -m pip install -e '.[dev]'
+      - run: python -m pytest -q
+      - name: README example
+        run: |
+          pdf-tables-mcp examples/invoices --scan | tee scan.txt || true
+          grep "EUR 145.18, USD 128.44; flagged: 1" scan.txt
+      - name: MCP handshake via mcp-preflight
+        run: |
+          python -m pip install git+https://github.com/purkat0301-sys/mcp-preflight
+          mcp-preflight --config examples/mcp.json --only --probe
