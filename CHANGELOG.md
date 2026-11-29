@@ -1,9 +1,14 @@
 # Changelog
 
-## Unreleased
+## 0.3.0 - 2026-11-29
+
+### Added
+- Status `MISMATCH` (embedded e-invoice XML disagrees with the printed page) as its own class: a note on the document, a separate `mismatch` list in `extract_folder`, and a distinct `--scan` label. `NEEDS_REVIEW` is now labelled as such in `--scan` (it was previously shown as `MISMATCH`).
+- `amount_due` in document summaries when it differs from the invoice total.
 
 ### Changed
-- CI: GitHub Actions are pinned to commit SHAs, git installs in CI and git dependencies are pinned to commit SHAs, and third-party Python packages are installed with `constraints-ci.txt` (exact versions, regenerated with `uv pip compile`). No code change.
+- invoice-pdf-extractor dependency pinned to v0.6.0 plus later docs/CI (commit 232f0fd, which includes the pin-dependencies merge). New statuses and `amount_due` come from that release.
+- CI: GitHub Actions are pinned to commit SHAs, git installs in CI and git dependencies are pinned to commit SHAs, and third-party Python packages are installed with `constraints-ci.txt` (exact versions, regenerated with `uv pip compile`).
 
 ## 0.2.0 - 2026-11-29
 

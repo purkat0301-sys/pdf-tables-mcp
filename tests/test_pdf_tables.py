@@ -38,6 +38,8 @@ def test_folder_summary_flags_mismatch(srv):
     assert r["count"] == 4 and r["invoice_totals"] == {"EUR": 145.18, "USD": 128.44}
     assert [f["file"] for f in r["flagged"]] == ["bad_total_0042.pdf"]
     assert "61.6" in r["flagged"][0]["issues"][0]
+    assert r["mismatch"] == []
+    assert next(d["status"] for d in r["documents"] if d["file"] == "bad_total_0042.pdf") == "NEEDS_REVIEW"
 
 
 def test_invoice_lines(srv):
@@ -99,7 +101,7 @@ def test_stdio_handshake():
 def test_cli(capsys):
     assert main([str(INV), "--scan"]) == 1
     out = capsys.readouterr().out
-    assert "MISMATCH" in out and "EUR 145.18, USD 128.44" in out
+    assert "NEEDS_REVIEW" in out and "EUR 145.18, USD 128.44" in out and "flagged: 1" in out
     assert main([str(INV), "--call", "extract_pdf", "--args", '{"path": "acme_0917.pdf"}']) == 0
     assert json.loads(capsys.readouterr().out)["total"] == 145.18
     assert main(["/no/such/dir"]) == 2
@@ -123,3 +125,77 @@ def test_no_rows_is_its_own_class(tmp_path):
     assert folder["flagged"] == []
     assert folder["documents"][0]["status"] == "NO_ROWS"
     assert main([str(tmp_path), "--scan"]) == 1
+
+
+def test_needs_review_status(srv):
+    r = call(srv, "extract_pdf", path="bad_total_0042.pdf")
+    assert r["status"] == "NEEDS_REVIEW" and r["validation_ok"] is False
+    assert r.get("amount_due") in (None, r.get("total"))
+    folder = call(srv, "extract_folder")
+    assert all(f["file"] != "bad_total_0042.pdf" for f in folder["no_rows"])
+    assert all(f["file"] != "bad_total_0042.pdf" for f in folder["mismatch"])
+
+
+def _cii(number="INV-2026-0142", date="20261015", total="63.84", subtotal="57.00", currency="USD"):
+    return f"""<?xml version="1.0" encoding="UTF-8"?>
+<rsm:CrossIndustryInvoice xmlns:rsm="urn:un:unece:uncefact:data:standard:CrossIndustryInvoice:100"
+ xmlns:ram="urn:un:unece:uncefact:data:standard:ReusableAggregateBusinessInformationEntity:100"
+ xmlns:udt="urn:un:unece:uncefact:data:standard:UnqualifiedDataType:100">
+ <rsm:ExchangedDocument><ram:ID>{number}</ram:ID><ram:TypeCode>380</ram:TypeCode>
+  <ram:IssueDateTime><udt:DateTimeString format="102">{date}</udt:DateTimeString></ram:IssueDateTime></rsm:ExchangedDocument>
+ <rsm:SupplyChainTradeTransaction><ram:ApplicableHeaderTradeSettlement><ram:InvoiceCurrencyCode>{currency}</ram:InvoiceCurrencyCode>
+  <ram:SpecifiedTradeSettlementHeaderMonetarySummation><ram:TaxBasisTotalAmount>{subtotal}</ram:TaxBasisTotalAmount>
+  <ram:GrandTotalAmount>{total}</ram:GrandTotalAmount></ram:SpecifiedTradeSettlementHeaderMonetarySummation>
+ </ram:ApplicableHeaderTradeSettlement></rsm:SupplyChainTradeTransaction></rsm:CrossIndustryInvoice>""".encode()
+
+
+def test_mismatch_status_when_xml_disagrees(tmp_path):
+    from io import BytesIO
+    from pypdf import PdfReader, PdfWriter
+    writer = PdfWriter()
+    writer.append(PdfReader(str(INV / "sample_invoice.pdf")))
+    writer.add_attachment("factur-x.xml", _cii(total="70.00"))
+    buf = BytesIO()
+    writer.write(buf)
+    (tmp_path / "hybrid.pdf").write_bytes(buf.getvalue())
+    s = build(Sandbox([tmp_path]))
+    r = call(s, "extract_pdf", path="hybrid.pdf")
+    assert r["status"] == "MISMATCH" and r["validation_ok"] is False
+    assert r["xml_mismatch"] == {"total": {"page": 63.84, "xml": 70.0}}
+    assert "disagrees with the printed page" in r["note"]
+    assert any("disagrees with the printed page on total" in i for i in r["validation_issues"])
+    folder = call(s, "extract_folder")
+    assert [f["file"] for f in folder["mismatch"]] == ["hybrid.pdf"]
+    assert folder["flagged"] == [] and folder["no_rows"] == []
+    assert folder["documents"][0]["status"] == "MISMATCH"
+    assert main([str(tmp_path), "--scan"]) == 1
+
+
+def test_amount_due_is_returned_when_it_differs_from_total(tmp_path):
+    from fpdf import FPDF
+    pdf = FPDF()
+    pdf.add_page()
+    pdf.set_font("Helvetica", size=11)
+    for line in [
+        "INVOICE",
+        "Invoice No: 9001",
+        "Invoice Date: 2024-01-10",
+        "",
+        "Description              Qty    Unit Price     Amount",
+        "Consulting                 1        100.00     100.00",
+        "",
+        "Subtotal                                       100.00",
+        "VAT 10%                                         10.00",
+        "Invoice Total                                  110.00",
+        "Paid                                            50.00",
+        "Amount Due                                      60.00 USD",
+    ]:
+        pdf.cell(0, 7, line, new_x="LMARGIN", new_y="NEXT")
+    pdf.output(str(tmp_path / "due.pdf"))
+    s = build(Sandbox([tmp_path]))
+    r = call(s, "extract_pdf", path="due.pdf")
+    assert r["total"] == 110.0, r
+    assert r["amount_due"] == 60.0, r
+    folder = call(s, "extract_folder")
+    assert folder["documents"][0]["amount_due"] == 60.0
+    assert folder["documents"][0]["total"] == 110.0
