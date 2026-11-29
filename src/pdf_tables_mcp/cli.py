@@ -15,18 +15,25 @@ def scan_table(res: dict) -> str:
     rows = []
     for d in res["documents"]:
         total = d.get("total", d.get("closing_balance"))
+        status = d.get("status")
+        if d["validation_ok"]:
+            check = "ok"
+        elif status == "NO_ROWS":
+            check = "NO ROWS: no line items found"
+        elif status == "MISMATCH":
+            check = "MISMATCH: " + "; ".join(d["issues"])
+        else:
+            check = "NEEDS_REVIEW: " + "; ".join(d["issues"])
         rows.append([d["file"], d["doc_type"], d.get("invoice_no", d.get("account_holder", "")),
-                     d.get("invoice_date", ""), d.get("currency", ""), "" if total is None else f"{total:,.2f}",
-                     "ok" if d["validation_ok"] else
-                     "NO ROWS: no line items found" if d.get("status") == "NO_ROWS" else
-                     "MISMATCH: " + "; ".join(d["issues"])])
+                     d.get("invoice_date", ""), d.get("currency", ""),
+                     "" if total is None else f"{total:,.2f}", check])
     for f in res["failed"]:
         rows.append([f["file"], "-", "", "", "", "", "ERROR: " + f["error"]])
     w = [max(len(h), *(len(r[i]) for r in rows)) if rows else len(h) for i, h in enumerate(head)]
     line = lambda c: "  ".join(v.rjust(w[i]) if i == 5 else v.ljust(w[i]) for i, v in enumerate(c)).rstrip()
     out = [line(head), line(["-" * x for x in w])] + [line(r) for r in rows]
     totals = ", ".join(f"{k} {v:,.2f}" for k, v in res["invoice_totals"].items()) or "none"
-    out.append(f"\n{res['count']} PDFs; invoice totals: {totals}; flagged: {len(res['flagged'])}; no rows: {len(res['no_rows'])}; unreadable: {len(res['failed'])}")
+    out.append(f"\n{res['count']} PDFs; invoice totals: {totals}; flagged: {len(res['flagged'])}; no rows: {len(res['no_rows'])}; mismatch: {len(res.get('mismatch') or [])}; unreadable: {len(res['failed'])}")
     return "\n".join(out)
 
 
@@ -48,7 +55,7 @@ def main(argv=None) -> int:
     if a.scan:
         res = srv.tools["extract_folder"][1]()
         print(scan_table(res))
-        return 1 if res["flagged"] or res["no_rows"] or res["failed"] else 0
+        return 1 if res["flagged"] or res["no_rows"] or res["failed"] or res.get("mismatch") else 0
     if a.call:
         if a.call not in srv.tools:
             print(f"error: unknown tool {a.call}; tools: {', '.join(srv.tools)}", file=sys.stderr)

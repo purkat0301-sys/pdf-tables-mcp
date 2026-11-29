@@ -14,7 +14,7 @@ MAX_FILES = 200
 NO_TEXT = ("No selectable text found (probably a scan or photo). This server reads digital text-layer PDFs only; "
            "run OCR first (for example ocrmypdf) and try again.")
 SUMMARY_KEYS = ("doc_type", "status", "invoice_no", "invoice_date", "seller", "buyer", "currency", "subtotal", "vat", "total",
-                "account_holder", "opening_balance", "closing_balance")
+                "amount_due", "account_holder", "opening_balance", "closing_balance")
 
 
 class Sandbox:
@@ -60,11 +60,14 @@ def extract_one(sb: Sandbox, p: Path, doc_type: str = "auto", password: str | No
     if r.get("error") == "no_text_layer":
         r["message"] = NO_TEXT
     if not r.get("error"):
-        # ok | NO_ROWS (nothing extracted, do not treat as success) | NEEDS_REVIEW (a check failed)
+        # ok | NO_ROWS | NEEDS_REVIEW | MISMATCH (embedded XML disagrees with the printed page)
         r.setdefault("status", "ok" if r.get("validation_ok") else "NEEDS_REVIEW")
         if r["status"] == "NO_ROWS":
             r["note"] = ("No line items or transactions were found. The header fields may still be filled in, "
                          "but this document was not fully extracted; check it by hand.")
+        elif r["status"] == "MISMATCH":
+            r["note"] = ("The embedded e-invoice XML (ZUGFeRD / Factur-X / UBL) disagrees with the printed page. "
+                         "Both values are in xml_mismatch; check the document by hand.")
     return {"file": sb.rel(p), **r}
 
 
@@ -84,7 +87,7 @@ def build(sb: Sandbox) -> Server:
 
     @srv.tool("extract_pdf", "Extract one invoice or bank statement: header fields, line items or transactions, "
                              "and arithmetic checks (line sums, subtotal + VAT = total, running balances). "
-                             "status is ok, NO_ROWS (no line items or transactions found) or NEEDS_REVIEW.",
+                             "status is ok, NO_ROWS (no line items or transactions found), NEEDS_REVIEW (a check failed) or MISMATCH (embedded XML disagrees with the printed page).",
               {"type": "object", "properties": {"path": {"type": "string"}, "doc_type": doc_type,
                                                  "password": {"type": "string", "description": "for encrypted PDFs"}},
                "required": ["path"], "additionalProperties": False})
@@ -93,11 +96,11 @@ def build(sb: Sandbox) -> Server:
 
     @srv.tool("extract_folder", "Extract every PDF in a folder and return one summary row per document, totals per "
                                 "currency, the documents whose numbers do not add up (flagged) and the documents "
-                                "where no line items or transactions were found (no_rows).",
+                                "where no line items or transactions were found (no_rows) and the documents whose embedded e-invoice XML disagrees with the printed page (mismatch).",
               {"type": "object", "properties": {"folder": folder, "recursive": {"type": "boolean", "default": False},
                                                  "doc_type": doc_type}, "additionalProperties": False})
     def extract_folder(folder=None, recursive=False, doc_type="auto"):
-        rows, totals, flagged, no_rows, failed = [], defaultdict(float), [], [], []
+        rows, totals, flagged, no_rows, mismatch, failed = [], defaultdict(float), [], [], [], []
         for f in sb.pdfs(folder, recursive):
             r = extract_one(sb, f, doc_type)
             if r.get("error"):
@@ -111,10 +114,14 @@ def build(sb: Sandbox) -> Server:
                 totals[r.get("currency") or "unknown"] += r["total"]
             if r["status"] == "NO_ROWS":
                 no_rows.append({"file": r["file"], "doc_type": r.get("doc_type")})
+            elif r["status"] == "MISMATCH":
+                mismatch.append({"file": r["file"], "issues": row["issues"],
+                                 "xml_mismatch": r.get("xml_mismatch")})
             elif not r.get("validation_ok"):
                 flagged.append({"file": r["file"], "issues": row["issues"]})
         return {"documents": rows, "invoice_totals": {k: round(v, 2) for k, v in sorted(totals.items())},
-                "flagged": flagged, "no_rows": no_rows, "failed": failed, "count": len(rows) + len(failed)}
+                "flagged": flagged, "no_rows": no_rows, "mismatch": mismatch,
+                "failed": failed, "count": len(rows) + len(failed)}
 
     @srv.tool("invoice_lines", "Return all invoice line items from a folder as one flat table "
                                "(file, invoice_no, seller, currency, description, qty, unit_price, amount).",
