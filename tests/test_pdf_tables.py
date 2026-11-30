@@ -94,7 +94,7 @@ def test_stdio_handshake():
     out = subprocess.run([sys.executable, "-m", "pdf_tables_mcp", str(INV)], input="\n".join(map(json.dumps, msgs)) + "\n",
                          capture_output=True, text=True, env=env, timeout=60)
     replies = [json.loads(x) for x in out.stdout.splitlines()]
-    assert [t["name"] for t in replies[1]["result"]["tools"]] == ["list_pdfs", "extract_pdf", "extract_folder", "invoice_lines"]
+    assert [t["name"] for t in replies[1]["result"]["tools"]] == ["list_pdfs", "extract_pdf", "extract_folder", "find_duplicates", "invoice_lines"]
     assert replies[2]["result"]["structuredContent"]["count"] == 4
 
 

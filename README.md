@@ -1,5 +1,5 @@
 > **Want your AI agent to read a folder of supplier invoices or bank statements and tell you what doesn't add up? Start here.**
-> pdf-tables-mcp gives Claude, Cursor or any MCP client four read-only tools that turn text-layer invoice and statement PDFs into checked, structured data, without uploading anything.
+> pdf-tables-mcp gives Claude, Cursor or any MCP client five read-only tools that turn text-layer invoice and statement PDFs into checked, structured data, without uploading anything.
 
 <div align="center">
 
@@ -31,6 +31,7 @@ This server does the reading with a deterministic parser on your machine, checks
 - ✅ **Arithmetic checks** on every document; mismatches come back as readable issues, not silent numbers
 - 📁 **Folder tools**: one summary row per PDF, invoice totals per currency, flagged and unreadable files; or all line items as one flat table
 - 🚦 **No silent empties**: every document has a `status` of `ok`, `NO_ROWS`, `NEEDS_REVIEW` or `MISMATCH`; documents with no line items are listed in `no_rows`, and documents whose embedded e-invoice XML disagrees with the printed page are listed in `mismatch`, so an agent never mistakes either for a clean extraction
+- 👯 **Duplicate invoices** before they are paid twice: byte-identical files, the same seller + invoice number written differently (`INV-0042` vs `inv 42`, `ACME GmbH` vs `Acme`), and a softer hint for same seller + total + date. Totals per currency count each duplicate once
 - 🔒 **Sandboxed and read-only**: only folders you pass on the command line are reachable (`..` and symlink escapes are refused), 25 MB and 200-file limits, nothing is written
 - 🖥️ **CLI too**: `--scan` for a terminal summary, `--call TOOL` to see the exact JSON a tool returns
 - 🪶 Parser: [invoice-pdf-extractor](https://github.com/purkat0301-sys/invoice-pdf-extractor) v0.6.0 (pinned to commit `232f0fd`, which includes later docs and CI pin work); pure Python, `pypdf`. MCP protocol implemented without an SDK
@@ -49,7 +50,7 @@ MCP client config (Claude Desktop, Cursor, VS Code, ...), as in [examples/mcp.js
 { "mcpServers": { "invoices": { "command": "pdf-tables-mcp", "args": ["/path/to/Invoices"] } } }
 ```
 
-Then ask, for example: *"Which invoices in November don't add up, and what is the total per currency?"*
+Then ask, for example: *"Which invoices in November don't add up, and what is the total per currency?"* or *"Did any supplier send the same invoice twice?"*
 
 ## How it works
 
@@ -68,7 +69,8 @@ flowchart LR
 |---|---|---|
 | `list_pdfs` | `folder`, `recursive` | PDF files and sizes |
 | `extract_pdf` | `path`, `doc_type`, `password` | full document with lines or transactions and `validation_issues` |
-| `extract_folder` | `folder`, `recursive`, `doc_type` | summary rows with `status` and `amount_due`, `invoice_totals` per currency, `flagged` (`NEEDS_REVIEW`), `no_rows`, `mismatch` (embedded XML disagrees with the page), `failed` (unreadable) |
+| `extract_folder` | `folder`, `recursive`, `doc_type` | summary rows with `status` and `amount_due`, `invoice_totals` per currency, `flagged` (`NEEDS_REVIEW`), `no_rows`, `mismatch` (embedded XML disagrees with the page), `duplicates`, `failed` (unreadable) |
+| `find_duplicates` | `folder`, `recursive` | groups of `same_file`, `same_number` and `same_amount_date` (hint only) invoices |
 | `invoice_lines` | `folder`, `recursive` | every invoice line item as one table |
 
 What one document looks like (the PDF on the left, the tool result on the right):
@@ -101,17 +103,20 @@ If you need any table from any document, use pdf-mcp. If you need "read my invoi
 
 **Which invoice layouts work?** Text-layer PDFs with labelled fields (Invoice No, Date, Subtotal, VAT, Total) and line items in rows. Run `--scan` on your own folder to see before connecting an agent.
 
+**How sure is a duplicate?** `same_file` means identical bytes. `same_number` means the parser read the same seller and number from both PDFs, so check them before you act. `same_amount_date` is only a hint: a monthly fee with a new number each month can match. Only `same_file` and `same_number` copies are left out of the totals (the full sums are in `invoice_totals_with_duplicates`).
+
 **Does anything leave my machine?** The server makes no network calls. What your MCP client sends to its model is up to the client.
 
 ## Limitations
 
 - Layout-based parsing, reliable only on layouts similar to the parser's test samples. Unusual layouts can miss fields; the document is then marked `NEEDS_REVIEW`, `NO_ROWS` or `MISMATCH`. Parser benchmark (held-out set v4, clean headline: 77 of 95 fields, 81.1%, on 19 documents without the 4 self-labelled Spanish/Italian ones): see [invoice-pdf-extractor](https://github.com/purkat0301-sys/invoice-pdf-extractor#benchmark).
 - Text-layer PDFs only; no OCR.
+- Duplicate detection depends on the parser reading seller and number correctly; a missed field means no match for that check.
 - Installs its parser from GitHub; not on PyPI yet.
 
 ## Roadmap
 
-See [ROADMAP.md](ROADMAP.md): duplicate-invoice detection, CSV/XLSX export tool (opt-in folder), supplier filter, date-range filter.
+See [ROADMAP.md](ROADMAP.md): supplier, date-range and currency filters, CSV/XLSX export tool (opt-in folder).
 
 ## Related tools
 

@@ -33,7 +33,15 @@ def scan_table(res: dict) -> str:
     line = lambda c: "  ".join(v.rjust(w[i]) if i == 5 else v.ljust(w[i]) for i, v in enumerate(c)).rstrip()
     out = [line(head), line(["-" * x for x in w])] + [line(r) for r in rows]
     totals = ", ".join(f"{k} {v:,.2f}" for k, v in res["invoice_totals"].items()) or "none"
-    out.append(f"\n{res['count']} PDFs; invoice totals: {totals}; flagged: {len(res['flagged'])}; no rows: {len(res['no_rows'])}; mismatch: {len(res.get('mismatch') or [])}; unreadable: {len(res['failed'])}")
+    dups = res.get("duplicates") or []
+    out.append(f"\n{res['count']} PDFs; invoice totals: {totals}; flagged: {len(res['flagged'])}; no rows: {len(res['no_rows'])}; mismatch: {len(res.get('mismatch') or [])}; duplicates: {len(dups)}; unreadable: {len(res['failed'])}")
+    labels = {"same_file": "DUPLICATE (identical file)", "same_number": "DUPLICATE (same seller + number)",
+              "same_amount_date": "POSSIBLE DUPLICATE (same seller + total + date)"}
+    for g in dups:
+        out.append(f"{labels[g['kind']]}: {', '.join(g['files'])}")
+    if res.get("invoice_totals_with_duplicates"):
+        raw = ", ".join(f"{k} {v:,.2f}" for k, v in res["invoice_totals_with_duplicates"].items())
+        out.append(f"(totals count each duplicate once; with every copy: {raw})")
     return "\n".join(out)
 
 
@@ -55,7 +63,7 @@ def main(argv=None) -> int:
     if a.scan:
         res = srv.tools["extract_folder"][1]()
         print(scan_table(res))
-        return 1 if res["flagged"] or res["no_rows"] or res["failed"] or res.get("mismatch") else 0
+        return 1 if res["flagged"] or res["no_rows"] or res["failed"] or res.get("mismatch") or res.get("duplicates") else 0
     if a.call:
         if a.call not in srv.tools:
             print(f"error: unknown tool {a.call}; tools: {', '.join(srv.tools)}", file=sys.stderr)

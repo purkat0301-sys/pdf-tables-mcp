@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "pdf-tables-mcp"
-version = "0.3.0"
+version = "0.4.0"
 description = "MCP server that turns invoice and bank-statement PDFs into checked, structured data for AI agents. Local, sandboxed, read-only."
 readme = "README.md"
 license = { file = "LICENSE" }

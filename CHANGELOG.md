@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.4.0 - 2026-11-30
+
+### Added
+- Duplicate-invoice detection: new `find_duplicates` tool and a `duplicates` list in `extract_folder`. Three kinds: `same_file` (identical SHA-256), `same_number` (same seller and invoice number, ignoring case, punctuation, legal-form suffixes such as GmbH/Ltd/LLP and zero padding) and `same_amount_date` (same seller, total, currency and date with a different number; a hint only).
+- `invoice_totals` now count each `same_file` / `same_number` duplicate once; when any were left out, `invoice_totals_with_duplicates` has the full sums.
+- `--scan` prints a `duplicates: N` count and one line per group, and exits 1 when duplicates are found.
+- 8 tests (22 total), including generated PDFs with a re-sent invoice and a copied file.
+
 ## 0.3.0 - 2026-11-29
 
 ### Added

@@ -1,12 +1,14 @@
 """Extraction tools with a folder sandbox, built on invoice-pdf-extractor."""
 from __future__ import annotations
 
+import hashlib
 from collections import defaultdict
 from pathlib import Path
 
 from invoice_pdf_extractor.extract import ExtractError, extract_path
 
 from . import __version__
+from .duplicates import extra_copies, find_duplicates
 from .mcp import Server, ToolError
 
 MAX_BYTES = 25 * 1024 * 1024
@@ -15,6 +17,14 @@ NO_TEXT = ("No selectable text found (probably a scan or photo). This server rea
            "run OCR first (for example ocrmypdf) and try again.")
 SUMMARY_KEYS = ("doc_type", "status", "invoice_no", "invoice_date", "seller", "buyer", "currency", "subtotal", "vat", "total",
                 "amount_due", "account_holder", "opening_balance", "closing_balance")
+
+
+def sha256_file(p: Path) -> str:
+    h = hashlib.sha256()
+    with p.open("rb") as fh:
+        for chunk in iter(lambda: fh.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
 
 
 class Sandbox:
@@ -96,11 +106,15 @@ def build(sb: Sandbox) -> Server:
 
     @srv.tool("extract_folder", "Extract every PDF in a folder and return one summary row per document, totals per "
                                 "currency, the documents whose numbers do not add up (flagged) and the documents "
-                                "where no line items or transactions were found (no_rows) and the documents whose embedded e-invoice XML disagrees with the printed page (mismatch).",
+                                "where no line items or transactions were found (no_rows), the documents whose embedded e-invoice XML disagrees with the printed page (mismatch), "
+                                "and possible duplicate invoices (duplicates: same_file, same_number or same_amount_date). "
+                                "invoice_totals leave out extra copies from same_file and same_number groups.",
               {"type": "object", "properties": {"folder": folder, "recursive": {"type": "boolean", "default": False},
                                                  "doc_type": doc_type}, "additionalProperties": False})
     def extract_folder(folder=None, recursive=False, doc_type="auto"):
         rows, totals, flagged, no_rows, mismatch, failed = [], defaultdict(float), [], [], [], []
+        raw_totals = defaultdict(float)
+        hashes = {}
         for f in sb.pdfs(folder, recursive):
             r = extract_one(sb, f, doc_type)
             if r.get("error"):
@@ -110,8 +124,7 @@ def build(sb: Sandbox) -> Server:
                    "items": len(r.get("lines") or r.get("transactions") or []),
                    "validation_ok": r.get("validation_ok"), "issues": r.get("validation_issues") or []}
             rows.append(row)
-            if r.get("doc_type") == "invoice" and r.get("total") is not None:
-                totals[r.get("currency") or "unknown"] += r["total"]
+            hashes[row["file"]] = sha256_file(f)
             if r["status"] == "NO_ROWS":
                 no_rows.append({"file": r["file"], "doc_type": r.get("doc_type")})
             elif r["status"] == "MISMATCH":
@@ -119,9 +132,32 @@ def build(sb: Sandbox) -> Server:
                                  "xml_mismatch": r.get("xml_mismatch")})
             elif not r.get("validation_ok"):
                 flagged.append({"file": r["file"], "issues": row["issues"]})
-        return {"documents": rows, "invoice_totals": {k: round(v, 2) for k, v in sorted(totals.items())},
-                "flagged": flagged, "no_rows": no_rows, "mismatch": mismatch,
-                "failed": failed, "count": len(rows) + len(failed)}
+        duplicates = find_duplicates([{**row, "sha256": hashes.get(row["file"])} for row in rows])
+        skip = extra_copies(duplicates)
+        for row in rows:
+            if row.get("doc_type") == "invoice" and row.get("total") is not None:
+                cur = row.get("currency") or "unknown"
+                raw_totals[cur] += row["total"]
+                if row["file"] not in skip:
+                    totals[cur] += row["total"]
+        out = {"documents": rows, "invoice_totals": {k: round(v, 2) for k, v in sorted(totals.items())},
+               "flagged": flagged, "no_rows": no_rows, "mismatch": mismatch, "duplicates": duplicates,
+               "failed": failed, "count": len(rows) + len(failed)}
+        if skip:
+            out["invoice_totals_with_duplicates"] = {k: round(v, 2) for k, v in sorted(raw_totals.items())}
+        return out
+
+    @srv.tool("find_duplicates", "Find possible duplicate invoices in a folder before they are paid twice: "
+                                 "same_file (byte-identical PDFs), same_number (same seller and invoice number, "
+                                 "ignoring case, punctuation, legal-form suffixes and leading zeros) and "
+                                 "same_amount_date (same seller, total, currency and date with a different number; "
+                                 "a hint only, recurring fees can match).",
+              {"type": "object", "properties": {"folder": folder, "recursive": {"type": "boolean", "default": False}},
+               "additionalProperties": False})
+    def find_duplicates_tool(folder=None, recursive=False):
+        res = extract_folder(folder, recursive)
+        return {"duplicates": res["duplicates"], "invoices_checked":
+                sum(d.get("doc_type") == "invoice" for d in res["documents"]), "failed": res["failed"]}
 
     @srv.tool("invoice_lines", "Return all invoice line items from a folder as one flat table "
                                "(file, invoice_no, seller, currency, description, qty, unit_price, amount).",
